@@ -33,15 +33,51 @@ ADDR_LED:  0x09
 LED_B_BIT: 0
 LED_G_BIT: 1
 LED_R_BIT: 2
+LED_PULSE_BIT: 3
 ```
 
 This register control the RGB LED on the TKey device. Setting a bit to
 one turns the corresponding color on. It can be read and written by FW
 as well as by Apps.
 
+Setting `LED_PULSE_BIT` to one makes the LED swell and dim with a
+breathing like intensity modulation. The LED slowly swells up from
+dark to full intensity, holds shortly, and dims back down to dark.
+The color bits select the color of the breathing. With all color bits
+cleared the LED stays dark. The breathing never modulates the red
+flashing used to indicate that the CPU is in its trap state.
+
+The speed and maximum intensity of the breathing is configured with
+the LED animation register:
+
+```
+ADDR_LED_ANIM:     0x0b
+LED_ANIM_MAX_DUTY: bits 15 to 8 (default: 255)
+LED_ANIM_PERIOD:   bits  7 to 0 (default: 64)
+```
+
+`LED_ANIM_PERIOD` sets the length of one of the 32 steps of the
+breathing script, in units of 2^16 clock cycles (2.73 ms at the
+system clock). The visible part of the pulse, from when the LED
+begins to light up until it has faded out, takes 29 such steps, and
+the full breathing cycle takes 32 steps. With the default period 64
+the visible part of the pulse takes about 5 seconds, and the full
+cycle about 5.6 seconds. A period of 0 behaves like a period of 256.
+
+`LED_ANIM_MAX_DUTY` scales the intensity of the whole script
+linearly. The default 255 leaves the script unchanged, 0 makes the
+LED dark, and values in between scale every step of the script. It
+only affects the breathing: static colors and the CPU trap flashing
+are not affected.
+
+A write to the LED animation register sets both fields at once. The
+period takes effect from the next step of the script. The register
+can be read and written by FW as well as by Apps.
+
 *Note:* For the `uwg30` chip package, this register is still available
 but the three color bits are ORed together to drive the single-color
-LED on that package. Any bit set to `1` will turn the LED on.
+LED on that package. Any bit set to `1` will turn the LED on. The
+`LED_PULSE_BIT` gates the ORed color bits in the same way.
 
 ### Control and status of GPIO
 

@@ -70,6 +70,7 @@ module tk1 #(
   localparam LED_G_BIT = 1;
   localparam LED_B_BIT = 0;
   /* verilator lint_on UNUSED */
+  localparam LED_PULSE_BIT = 3;
 
   localparam ADDR_GPIO = 8'h0a;
   /* verilator lint_off UNUSED */
@@ -78,6 +79,8 @@ module tk1 #(
   /* verilator lint_on UNUSED */
   localparam GPIO3_BIT = 2;
   localparam GPIO4_BIT = 3;
+
+  localparam ADDR_LED_ANIM = 8'h0b;
 
   localparam ADDR_APP_START = 8'h0c;
   localparam ADDR_APP_SIZE = 8'h0d;
@@ -119,8 +122,24 @@ module tk1 #(
   reg           fw_startup_done_reg;
   reg           fw_startup_done_set;
 
-  reg  [ 2 : 0] led_reg;
+  reg  [ 3 : 0] led_reg;
   reg           led_we;
+
+  reg  [15 : 0] led_anim_conf_reg;
+  reg           led_anim_conf_we;
+
+  reg  [ 4 : 0] led_anim_step_reg;
+  reg  [ 4 : 0] led_anim_step_new;
+  reg  [ 7 : 0] led_anim_hi_ctr_reg;
+  reg  [ 7 : 0] led_anim_hi_ctr_new;
+  reg  [15 : 0] led_anim_lo_ctr_reg;
+  reg  [15 : 0] led_anim_lo_ctr_new;
+  reg  [ 7 : 0] led_anim_duty;
+  reg  [ 7 : 0] led_pwm_ctr_reg;
+  reg  [ 7 : 0] led_pwm_ctr_new;
+  reg  [15 : 0] led_scaled_duty;
+  reg           led_pwm_gate;
+  reg           led_pwm_mod;
 
   reg  [ 1 : 0] gpio1_reg;
   reg  [ 1 : 0] gpio2_reg;
@@ -264,7 +283,12 @@ module tk1 #(
   always @(posedge clk) begin : reg_update
     if (!reset_n) begin
       fw_startup_done_reg <= 1'h0;
-      led_reg             <= 3'h6;
+      led_reg             <= 4'h6;
+      led_anim_conf_reg   <= 16'hff40;  // max duty 255, period 64
+      led_anim_step_reg   <= 5'h0;
+      led_anim_hi_ctr_reg <= 8'h0;
+      led_anim_lo_ctr_reg <= 16'h0;
+      led_pwm_ctr_reg     <= 8'h0;
       gpio1_reg           <= 2'h0;
       gpio2_reg           <= 2'h0;
       gpio3_reg           <= 1'h0;
@@ -293,6 +317,12 @@ module tk1 #(
     else begin
       cpu_trap_ctr_reg <= cpu_trap_ctr_new;
 
+      led_anim_step_reg   <= led_anim_step_new;
+      led_anim_hi_ctr_reg <= led_anim_hi_ctr_new;
+      led_anim_lo_ctr_reg <= led_anim_lo_ctr_new;
+
+      led_pwm_ctr_reg <= led_pwm_ctr_new;
+
       system_reset_reg <= system_reset_new;
 
       gpio1_reg[0] <= gpio1;
@@ -306,7 +336,14 @@ module tk1 #(
       end
 
       if (led_we) begin
-        led_reg <= write_data[2 : 0];
+        led_reg <= write_data[3 : 0];
+      end
+
+      if (led_anim_conf_we) begin
+        led_anim_conf_reg <= write_data[15 : 0];
+        // Apply the new period from the next step of the script. This
+        // overrides the free running assignment above.
+        led_anim_hi_ctr_reg <= 8'h0;
       end
 
       if (gpio3_we) begin
@@ -372,6 +409,117 @@ module tk1 #(
 
 
   //----------------------------------------------------------------
+  // led_anim_logic
+  //
+  // Swell and dim ("breathing") intensity script for the LED. The
+  // script has 32 steps of duty cycle for the pulse width modulator
+  // in led_pwm_logic. The duty cycle swells up from dark to full
+  // intensity, holds shortly, and dims back down to dark. The duty
+  // cycle values are eased because the eye perceives brightness
+  // logarithmically: small steps near dark and larger steps near
+  // full intensity.
+  //
+  // The speed of the breathing is configured by the period field of
+  // the LED animation register: a step lasts period x 2**16 clock
+  // cycles. The low phase counter is free running and carries into
+  // the high phase counter, which ends the current step when it
+  // reaches the programmed period. A period write takes effect from
+  // the next step of the script.
+  //----------------------------------------------------------------
+  always @* begin : led_anim_logic
+    led_anim_lo_ctr_new = led_anim_lo_ctr_reg + 1'h1;
+    led_anim_hi_ctr_new = led_anim_hi_ctr_reg;
+    led_anim_step_new   = led_anim_step_reg;
+
+    if (led_anim_lo_ctr_reg == 16'hffff) begin
+      // Note: a period of 0 gives a compare value of 255, which
+      // makes it behave like a period of 256.
+      if (led_anim_hi_ctr_reg == led_anim_conf_reg[7 : 0] - 8'h1) begin
+        led_anim_hi_ctr_new = 8'h0;
+        led_anim_step_new   = led_anim_step_reg + 1'h1;
+      end
+      else begin
+        led_anim_hi_ctr_new = led_anim_hi_ctr_reg + 8'h1;
+      end
+    end
+
+    case (led_anim_step_reg)
+      // Swell up from dark to full intensity.
+      5'h01: led_anim_duty = 8'h03;
+      5'h02: led_anim_duty = 8'h07;
+      5'h03: led_anim_duty = 8'h0d;
+      5'h04: led_anim_duty = 8'h17;
+      5'h05: led_anim_duty = 8'h25;
+      5'h06: led_anim_duty = 8'h38;
+      5'h07: led_anim_duty = 8'h4f;
+      5'h08: led_anim_duty = 8'h6b;
+      5'h09: led_anim_duty = 8'h8c;
+      5'h0a: led_anim_duty = 8'hb0;
+      5'h0b: led_anim_duty = 8'hd4;
+      5'h0c: led_anim_duty = 8'hec;
+      5'h0d: led_anim_duty = 8'hfa;
+      // Short hold at full intensity.
+      5'h0e: led_anim_duty = 8'hff;
+      5'h0f: led_anim_duty = 8'hff;
+      5'h10: led_anim_duty = 8'hff;
+      // Dim back down to dark, mirroring the swell.
+      5'h11: led_anim_duty = 8'hfa;
+      5'h12: led_anim_duty = 8'hec;
+      5'h13: led_anim_duty = 8'hd4;
+      5'h14: led_anim_duty = 8'hb0;
+      5'h15: led_anim_duty = 8'h8c;
+      5'h16: led_anim_duty = 8'h6b;
+      5'h17: led_anim_duty = 8'h4f;
+      5'h18: led_anim_duty = 8'h38;
+      5'h19: led_anim_duty = 8'h25;
+      5'h1a: led_anim_duty = 8'h17;
+      5'h1b: led_anim_duty = 8'h0d;
+      5'h1c: led_anim_duty = 8'h07;
+      5'h1d: led_anim_duty = 8'h03;
+      // Dark rest until the next breath.
+      default: led_anim_duty = 8'h00;
+    endcase
+  end
+
+
+  //----------------------------------------------------------------
+  // led_pwm_logic
+  //
+  // Pulse width modulator for the LED breathing. An 8 bit counter at
+  // the system clock gives a PWM frame of roughly 96 kHz, well above
+  // what the eye can perceive as flicker. The carrier is compared
+  // against the duty cycle from led_anim_logic, scaled by the max
+  // duty field of the LED animation register. With the default max
+  // duty of 255 the scaling leaves the script duty cycle unchanged.
+  //----------------------------------------------------------------
+  always @* begin : led_pwm_logic
+    led_pwm_ctr_new = led_pwm_ctr_reg + 1'h1;
+
+    led_scaled_duty = led_anim_duty * ({1'b0, led_anim_conf_reg[15 : 8]} + 9'h1);
+
+    led_pwm_gate = (led_pwm_ctr_reg < led_scaled_duty[15 : 8]);
+  end
+
+
+  //----------------------------------------------------------------
+  // led_pulse_ctrl
+  //
+  // The breathing only modulates the LED when the fw or app has set
+  // the pulse bit in the LED register. The CPU trap indication in
+  // trap_led_logic bypasses the modulator to keep the documented
+  // trap behaviour intact.
+  //----------------------------------------------------------------
+  always @* begin : led_pulse_ctrl
+    if (led_reg[LED_PULSE_BIT]) begin
+      led_pwm_mod = led_pwm_gate;
+    end
+    else begin
+      led_pwm_mod = 1'h1;
+    end
+  end
+
+
+  //----------------------------------------------------------------
   // trap_led_logic
   //----------------------------------------------------------------
   always @* begin : trap_led_logic
@@ -395,10 +543,12 @@ module tk1 #(
 `endif
     end
     else begin
+      // Normal operation: the fw/app selected colour, gated by the
+      // breathing modulator when the pulse bit is set.
 `ifdef PACKAGE_SG48
-      muxed_led = led_reg;
+      muxed_led = led_reg[2 : 0] & {3{led_pwm_mod}};
 `elsif PACKAGE_UWG30
-      muxed_led = |led_reg;
+      muxed_led = |led_reg[2 : 0] & led_pwm_mod;
 `else
       `error "Invalid configuration! You must define either PACKAGE_SG48 or PACKAGE_UWG30."
 `endif
@@ -542,6 +692,7 @@ module tk1 #(
   //----------------------------------------------------------------
   always @* begin : api
     led_we           = 1'h0;
+    led_anim_conf_we = 1'h0;
     gpio3_we         = 1'h0;
     gpio4_we         = 1'h0;
     app_start_we     = 1'h0;
@@ -573,6 +724,10 @@ module tk1 #(
         if (address == ADDR_GPIO) begin
           gpio3_we = 1'h1;
           gpio4_we = 1'h1;
+        end
+
+        if (address == ADDR_LED_ANIM) begin
+          led_anim_conf_we = 1'h1;
         end
 
         if (address == ADDR_APP_START) begin
@@ -660,11 +815,15 @@ module tk1 #(
         end
 
         if (address == ADDR_LED) begin
-          tmp_read_data = {29'h0, led_reg};
+          tmp_read_data = {28'h0, led_reg};
         end
 
         if (address == ADDR_GPIO) begin
           tmp_read_data = {28'h0, gpio4_reg, gpio3_reg, gpio2_reg[1], gpio1_reg[1]};
+        end
+
+        if (address == ADDR_LED_ANIM) begin
+          tmp_read_data = {16'h0, led_anim_conf_reg};
         end
 
         if (address == ADDR_APP_START) begin
