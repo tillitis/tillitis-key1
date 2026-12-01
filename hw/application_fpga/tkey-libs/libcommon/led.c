@@ -7,6 +7,7 @@
 
 // clang-format off
 static volatile uint32_t* const led = (volatile uint32_t *)TK1_MMIO_TK1_LED;
+static volatile uint32_t* const led_anim = (volatile uint32_t *)TK1_MMIO_TK1_LED_ANIM;
 // clang-format on
 
 void led_set(uint32_t ledvalue)
@@ -14,9 +15,20 @@ void led_set(uint32_t ledvalue)
 	*led = ledvalue;
 }
 
+void led_anim_set(uint32_t value)
+{
+
+	*led_anim = value;
+}
+
 uint32_t led_get()
 {
 	return *led;
+}
+
+uint32_t led_anim_get()
+{
+	return *led_anim;
 }
 
 void led_flash_forever(uint32_t ledvalue)

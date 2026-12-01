@@ -31,12 +31,27 @@ module tb_tk1 ();
   localparam LED_R_BIT = 2;
   localparam LED_G_BIT = 1;
   localparam LED_B_BIT = 0;
+  localparam LED_PULSE_BIT = 3;
+
+  // The LED breathing in the DUT steps through a 32 step script where
+  // one step lasts period x 2**16 clock cycles. The period is set by
+  // the LED animation register, with a default of 64. After a DUT
+  // reset this means the script starts with a dark step that lasts
+  // 2**22 clock cycles, followed by the first step of the swell.
+  localparam LED_HEARTBEAT_DARK_SAMPLES = 128;
+  localparam LED_HEARTBEAT_SWELL_SAMPLES = 512;
+  localparam LED_HEARTBEAT_FRAME_SAMPLES = 256;
+  localparam LED_HEARTBEAT_SAMPLE_DELAY = 4;
+  localparam LED_HEARTBEAT_SWELL_SAMPLE_DELAY = 1;
+  localparam LED_HEARTBEAT_FIRST_SWELL_DELAY = 2 ** 22 + 1024;
 
   localparam ADDR_GPIO = 8'h0a;
   localparam GPIO1_BIT = 0;
   localparam GPIO2_BIT = 1;
   localparam GPIO3_BIT = 2;
   localparam GPIO4_BIT = 3;
+
+  localparam ADDR_LED_ANIM = 8'h0b;
 
   localparam ADDR_APP_START = 8'h0c;
   localparam ADDR_APP_SIZE = 8'h0d;
@@ -834,10 +849,15 @@ module tb_tk1 ();
 
   //----------------------------------------------------------------
   // test7()
-  // LED control.
+  // LED control including the LED breathing pulse mode.
   //----------------------------------------------------------------
   task test7;
     begin
+      reg seen_on;
+      reg seen_off;
+      reg [31 : 0] sample_ctr;
+      reg [31 : 0] pulse_ctr;
+
       tc_ctr = tc_ctr + 1;
 
       $display("");
@@ -847,6 +867,128 @@ module tb_tk1 ();
       $display("--- test7: Writing to LED control address to invert LED output.");
       write_word(ADDR_LED, 32'h0);
       $display("--- test7: LEDs R: 0x%1x, G: 0x%1x, B: 0x%1x", tb_led_r, tb_led_g, tb_led_g);
+
+      $display("--- test7: Reset DUT to get a known LED breathing phase.");
+      reset_dut();
+
+      $display("--- test7: Set all color bits plus the pulse bit.");
+      write_word(ADDR_LED, 32'h0000000f);
+      read_check_word(ADDR_LED, 32'h0000000f);
+
+      $display("--- test7: Check the default LED animation register.");
+      // Default max duty 255 in the high byte, default period 64 in
+      // the low byte.
+      read_check_word(ADDR_LED_ANIM, 32'h0000ff40);
+
+      $display("--- test7: The LED should be dark in the first part of the breathing.");
+      sample_ctr = 0;
+      seen_on    = 0;
+      while (sample_ctr < LED_HEARTBEAT_DARK_SAMPLES) begin
+        #(LED_HEARTBEAT_SAMPLE_DELAY * CLK_PERIOD);
+        if (tb_led_r || tb_led_g || tb_led_b) begin
+          seen_on = 1;
+        end
+        sample_ctr = sample_ctr + 1;
+      end
+      if (seen_on) begin
+        $display("--- Error: LED active in the dark part of the breathing.");
+        error_ctr = error_ctr + 1;
+      end
+
+      $display("--- test7: Wait for the first step of the swell.");
+      #(LED_HEARTBEAT_FIRST_SWELL_DELAY * CLK_PERIOD);
+
+      $display("--- test7: The LED should pulse during the swell.");
+      // At the first step of the swell the duty cycle is only 3/256,
+      // so sample every cycle to catch the short pulses.
+      sample_ctr = 0;
+      pulse_ctr  = 0;
+      while (sample_ctr < LED_HEARTBEAT_SWELL_SAMPLES) begin
+        #(LED_HEARTBEAT_SWELL_SAMPLE_DELAY * CLK_PERIOD);
+        if (tb_led_r || tb_led_g || tb_led_b) begin
+          pulse_ctr = pulse_ctr + 1;
+        end
+        sample_ctr = sample_ctr + 1;
+      end
+      // First swell step, duty cycle 3. The 512 samples cover two
+      // full PWM frames, so exactly 3 + 3 samples should be on.
+      check_equal(pulse_ctr, 32'd6);
+
+      $display("--- test7: Shorten the breathing period to 2**16 cycles per step.");
+      write_word(ADDR_LED_ANIM, 32'h0000ff01);
+      while (dut.led_anim_step_reg != 5'h02) begin
+        #(CLK_PERIOD);
+      end
+
+      $display("--- test7: Sample one PWM frame in the second swell step.");
+      // Second swell step, duty cycle 7 with the default max duty.
+      sample_ctr = 0;
+      pulse_ctr  = 0;
+      while (sample_ctr < LED_HEARTBEAT_FRAME_SAMPLES) begin
+        #(LED_HEARTBEAT_SWELL_SAMPLE_DELAY * CLK_PERIOD);
+        if (tb_led_r || tb_led_g || tb_led_b) begin
+          pulse_ctr = pulse_ctr + 1;
+        end
+        sample_ctr = sample_ctr + 1;
+      end
+      check_equal(pulse_ctr, 32'd7);
+
+      $display("--- test7: Lower the max duty to 64 and check the scaled duty.");
+      write_word(ADDR_LED_ANIM, 32'h00004001);
+      while (dut.led_anim_step_reg != 5'h03) begin
+        #(CLK_PERIOD);
+      end
+
+      $display("--- test7: Sample one PWM frame in the third swell step.");
+      // Third swell step, duty cycle 13 scaled by max duty 64:
+      // (13 * (64 + 1)) / 256 = 3 samples on.
+      sample_ctr = 0;
+      pulse_ctr  = 0;
+      while (sample_ctr < LED_HEARTBEAT_FRAME_SAMPLES) begin
+        #(LED_HEARTBEAT_SWELL_SAMPLE_DELAY * CLK_PERIOD);
+        if (tb_led_r || tb_led_g || tb_led_b) begin
+          pulse_ctr = pulse_ctr + 1;
+        end
+        sample_ctr = sample_ctr + 1;
+      end
+      check_equal(pulse_ctr, 32'd3);
+
+      $display("--- test7: Set the max duty to zero and check that the LED is dark.");
+      write_word(ADDR_LED_ANIM, 32'h00000001);
+      while (dut.led_anim_step_reg != 5'h04) begin
+        #(CLK_PERIOD);
+      end
+
+      sample_ctr = 0;
+      pulse_ctr  = 0;
+      while (sample_ctr < LED_HEARTBEAT_FRAME_SAMPLES) begin
+        #(LED_HEARTBEAT_SWELL_SAMPLE_DELAY * CLK_PERIOD);
+        if (tb_led_r || tb_led_g || tb_led_b) begin
+          pulse_ctr = pulse_ctr + 1;
+        end
+        sample_ctr = sample_ctr + 1;
+      end
+      check_equal(pulse_ctr, 32'd0);
+
+      $display("--- test7: Restore the default LED animation register.");
+      write_word(ADDR_LED_ANIM, 32'h0000ff40);
+      read_check_word(ADDR_LED_ANIM, 32'h0000ff40);
+
+      $display("--- test7: Clear the pulse bit and check that the LED is static.");
+      write_word(ADDR_LED, 32'h00000007);
+      seen_off   = 0;
+      sample_ctr = 0;
+      while (sample_ctr < LED_HEARTBEAT_SWELL_SAMPLES) begin
+        #(LED_HEARTBEAT_SAMPLE_DELAY * CLK_PERIOD);
+        if (tb_led_r == 0 || tb_led_g == 0 || tb_led_b == 0) begin
+          seen_off = 1;
+        end
+        sample_ctr = sample_ctr + 1;
+      end
+      if (seen_off) begin
+        $display("--- Error: LED not static with the pulse bit cleared.");
+        error_ctr = error_ctr + 1;
+      end
 
       $display("--- test7: completed.");
       $display("");
