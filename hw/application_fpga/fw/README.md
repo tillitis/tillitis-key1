@@ -132,6 +132,20 @@ The firmware binary is part of the FPGA bitstream as the initial
 values of the Block RAMs used to construct the ROM. The ROM is located
 at `0x0000_0000`. This is also the CPU reset vector.
 
+### Version
+
+Firmware reports two versions, the firmware version and the platform
+version defined in `TK1_MMIO_TK1_VERSION`. Both are fetched using the
+`GET_NAMEVERSION` command.
+
+Earlier only the platform version was given, but firmware are now
+decoupled from the platform version. This was done in combination with
+the introduction of the standardised `GET_NAMEVERSION` command.
+
+The firmware version starts at 6, which is the same the earlier
+platform version would have given. This is done to be backwards
+compatible.
+
 ### Reset type
 
 When the TKey is started or reset it can load an app from different
@@ -192,7 +206,8 @@ States:
 - *INITIAL*: Transitions to next state through reset type left in
   `FW_RAM`.
 - *WAITCOMMAND*: Waiting for initial commands from client. Allows the
-  commands `NAME_VERSION`, `GET_UDI`, `LOAD_APP`.
+  commands `GET_NAMEVERSION`, `NAME_VERSION_DEPRECATED`, `GET_UDI`,
+  `LOAD_APP`.
 - *LOADING*: Expecting application data from client. Allows only the
   command `LOAD_APP_DATA` to continue loading the device app.
 - *LOAD_FLASH*: Loading an app from flash. Allows no commands.
@@ -226,11 +241,12 @@ I/O in state *LOAD_FLASH_MGMT*:
 
 Commands in state *WAITCOMMAND*:
 
-| *command*             | *next state*                               |
-|-----------------------|--------------------------------------------|
-| `FW_CMD_NAME_VERSION` | unchanged                                  |
-| `FW_CMD_GET_UDI`      | unchanged                                  |
-| `FW_CMD_LOAD_APP`     | *LOADING* or unchanged on invalid app size |
+| *command*                        | *next state*                               |
+|----------------------------------|--------------------------------------------|
+| `FW_CMD_NAME_VERSION_DEPRECATED` | unchanged                                  |
+| `FW_CMD_LOAD_APP`                | *LOADING* or unchanged on invalid app size |
+| `FW_CMD_GET_UDI`                 | unchanged                                  |
+| `FW_CMD_GET_NAMEVERSION`         | unchanged                                  |
 
 Commands in state *LOADING*:
 
