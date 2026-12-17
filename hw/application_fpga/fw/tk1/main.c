@@ -14,6 +14,7 @@
 
 #include "app_handoff.h"
 #include "mgmt_app.h"
+#include "name_version.h"
 #include "partition_table.h"
 #include "preload_app.h"
 #include "proto.h"
@@ -27,9 +28,6 @@
 
 // clang-format off
 static volatile uint32_t *uds               = (volatile uint32_t *)TK1_MMIO_UDS_FIRST;
-static volatile uint32_t *name0             = (volatile uint32_t *)TK1_MMIO_TK1_NAME0;
-static volatile uint32_t *name1             = (volatile uint32_t *)TK1_MMIO_TK1_NAME1;
-static volatile uint32_t *ver               = (volatile uint32_t *)TK1_MMIO_TK1_VERSION;
 static volatile uint32_t *udi               = (volatile uint32_t *)TK1_MMIO_TK1_UDI_FIRST;
 static volatile uint32_t *cdi               = (volatile uint32_t *)TK1_MMIO_TK1_CDI_FIRST;
 static volatile uint32_t *app_addr          = (volatile uint32_t *)TK1_MMIO_TK1_APP_ADDR;
@@ -60,12 +58,10 @@ struct context {
 	    *ver_digest; // Verify loaded app against this digest
 };
 
-static void print_hw_version(void);
 static void print_digest(uint8_t *md);
 static uint32_t rnd_word(void);
 static void compute_cdi(uint8_t domain, const uint8_t *digest,
 			const uint8_t use_uss, const uint8_t *uss);
-static void copy_name(uint8_t *buf, const size_t bufsiz, const uint32_t word);
 static enum state initial_commands(const struct frame_header *hdr,
 				   const uint8_t *cmd, enum state state,
 				   struct context *ctx);
@@ -80,18 +76,6 @@ static int compute_app_digest(uint8_t *digest);
 static int load_flash_app(struct partition_table *part_table,
 			  uint8_t digest[32], uint8_t slot);
 static enum state start_where(struct context *ctx);
-
-static void print_hw_version(void)
-{
-	debug_puts("Hello, I'm firmware with");
-	debug_puts(" tk1_name0:");
-	debug_putinthex(*name0);
-	debug_puts(" tk1_name1:");
-	debug_putinthex(*name1);
-	debug_puts(" tk1_version:");
-	debug_putinthex(*ver);
-	debug_lf();
-}
 
 static void print_digest(uint8_t *md)
 {
@@ -164,17 +148,6 @@ static void compute_cdi(uint8_t domain, const uint8_t *digest,
 	(void)secure_wipe(local_cdi, sizeof(local_cdi));
 }
 
-static void copy_name(uint8_t *buf, const size_t bufsiz, const uint32_t word)
-{
-	assert(bufsiz >= 4);
-	assert(buf != NULL);
-
-	buf[0] = word >> 24;
-	buf[1] = word >> 16;
-	buf[2] = word >> 8;
-	buf[3] = word;
-}
-
 static enum state initial_commands(const struct frame_header *hdr,
 				   const uint8_t *cmd, enum state state,
 				   struct context *ctx)
@@ -182,19 +155,17 @@ static enum state initial_commands(const struct frame_header *hdr,
 	uint8_t rsp[CMDSIZE] = {0};
 
 	switch (cmd[0]) {
-	case FW_CMD_NAME_VERSION:
-		debug_puts("cmd: name-version\n");
+	case FW_CMD_NAME_VERSION_DEPRECATED:
+	case FW_CMD_GET_NAMEVERSION:
+		debug_puts("cmd: get-name-version\n");
 		if (hdr->len != 1) {
 			// Bad length
 			state = FW_STATE_FAIL;
 			break;
 		}
 
-		copy_name(rsp, CMDSIZE, *name0);
-		copy_name(&rsp[4], CMDSIZE - 4, *name1);
-		wordcpy_s_volatile(&rsp[8], CMDSIZE - 8, ver, 1);
-
-		fwreply(*hdr, FW_RSP_NAME_VERSION, rsp);
+		serialize_fw_name_version(rsp);
+		fwreply(*hdr, cmd[0], rsp);
 		// still initial state
 		break;
 

@@ -25,8 +25,8 @@ enum cmdlen {
 
 // clang-format off
 enum fwcmd {
-	FW_CMD_NAME_VERSION		= 0x01,
-	FW_RSP_NAME_VERSION		= 0x02,
+	FW_CMD_NAME_VERSION_DEPRECATED	= 0x01,
+	FW_RSP_NAME_VERSION_DEPRECATED	= 0x02,
 	FW_CMD_LOAD_APP			= 0x03,
 	FW_RSP_LOAD_APP			= 0x04,
 	FW_CMD_LOAD_APP_DATA		= 0x05,
@@ -34,6 +34,10 @@ enum fwcmd {
 	FW_RSP_LOAD_APP_DATA_READY	= 0x07,
 	FW_CMD_GET_UDI			= 0x08,
 	FW_RSP_GET_UDI			= 0x09,
+
+	// Standardised commands below
+	FW_CMD_GET_NAMEVERSION		= 0xfd,
+	FW_RSP_GET_NAMEVERSION		= 0xfd,
 	FW_CMD_RESET			= 0xfe,
 };
 // clang-format on

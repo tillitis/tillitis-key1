@@ -211,7 +211,8 @@ FIRMWARE_OBJS = \
 	$(P)/fw/tk1/preload_app.o \
 	$(P)/fw/tk1/mgmt_app.o \
 	$(P)/fw/tk1/memcheck.o \
-	$(P)/fw/tk1/assert.o
+	$(P)/fw/tk1/assert.o \
+	$(P)/fw/tk1/name_version.o
 
 CHECK_SOURCES = \
 	$(P)/fw/tk1/*.[ch]
