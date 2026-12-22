@@ -107,7 +107,7 @@ void fwreply(struct frame_header hdr, enum fwcmd rspcode, uint8_t *buf)
 	uint8_t frame[1 + 128]; // Frame header + longest response
 
 	switch (rspcode) {
-	case FW_RSP_NAME_VERSION:
+	case FW_RSP_GET_NAMEVERSION:
 		len = LEN_32;
 		break;
 
